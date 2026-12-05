@@ -11,7 +11,10 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.event.pull_request.number || github.ref }}
+  # An `edited` run checks only the title and body, so it gets its own group:
+  # sharing one would cancel the full run of the latest push, and the skipped
+  # jobs of the `edited` run would then pass as the required checks.
+  group: ci-${{ github.event.pull_request.number || github.ref }}-${{ github.event.action == 'edited' && 'edited' || 'code' }}
   cancel-in-progress: true
 
 jobs:
