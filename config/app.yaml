@@ -20,7 +20,8 @@ database:
   # Cloudflare D1 over its REST API (used by the pipeline on GitHub Actions).
   d1_api_base_url: https://api.cloudflare.com/client/v4
   request_timeout_seconds: 30
-  # Retries for 429 and 5xx responses and network errors; Retry-After is honoured.
+  # Retries for 429 and 5xx responses, network errors and (reads only) D1's
+  # transient "internal error" faults; Retry-After is honoured.
   max_retries: 4
   retry_base_delay_seconds: 1.0
   # D1 limits (docs/DECISIONS.md), checked before a request is sent.

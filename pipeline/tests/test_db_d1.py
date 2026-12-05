@@ -129,6 +129,48 @@ async def test_rate_limit_and_server_errors_are_retried(
     assert sleeps == [7.0, base * 2, base * 4]
 
 
+def _d1_error(message: str) -> httpx.Response:
+    error = {"code": 7500, "message": message}
+    return httpx.Response(400, json={"success": False, "errors": [error], "result": []})
+
+
+async def test_transient_d1_errors_are_retried_for_reads(
+    config: Config, sleeps: list[float]
+) -> None:
+    api = Recorder(
+        _d1_error("internal error; reference = e_abc"),
+        _d1_error("D1_ERROR: Network connection lost."),
+        _ok(_rows([{"x": 1}])),
+    )
+    assert await _backend(config, api, sleeps).query("  select 1 AS x") == [{"x": 1}]
+    assert len(api.requests) == 3
+
+    api = Recorder(_d1_error("internal error; reference = e_def"), _ok(_rows([]), _rows([])))
+    await _backend(config, api, sleeps).batch([Statement("SELECT 1"), Statement("SELECT 2")])
+    assert len(api.requests) == 2
+
+
+async def test_transient_d1_errors_are_not_retried_for_writes(
+    config: Config, sleeps: list[float]
+) -> None:
+    api = Recorder(_d1_error("internal error; reference = e_abc"))
+    with pytest.raises(DatabaseError, match="internal error"):
+        await _backend(config, api, sleeps).execute("UPDATE t SET x = 1")
+    api = Recorder(_d1_error("internal error; reference = e_abc"))
+    with pytest.raises(DatabaseError, match="internal error"):
+        await _backend(config, api, sleeps).batch([Statement("SELECT 1"), Statement("DELETE x")])
+    assert len(api.requests) == 1
+    assert sleeps == []
+
+
+async def test_transient_d1_errors_give_up(config: Config, sleeps: list[float]) -> None:
+    retries = config.app.database.max_retries
+    api = Recorder(*[_d1_error("internal error; reference = e") for _ in range(retries + 1)])
+    with pytest.raises(DatabaseError, match="internal error"):
+        await _backend(config, api, sleeps).query("SELECT 1")
+    assert len(api.requests) == retries + 1
+
+
 async def test_retries_give_up(config: Config, sleeps: list[float]) -> None:
     retries = config.app.database.max_retries
     api = Recorder(*[httpx.Response(502, text="bad gateway") for _ in range(retries + 1)])
