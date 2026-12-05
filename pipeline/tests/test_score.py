@@ -209,6 +209,23 @@ def test_hard_gates(scorer: Scorer, job: dict[str, Any], user: dict[str, Any], g
     assert result.failed_gate.gate == gate
 
 
+def test_title_seniority_counts_when_the_posting_gives_none(scorer: Scorer) -> None:
+    unknown = _facts(seniority="unknown", min_years=None, years_evidence=None)
+    title = "Principal Machine Learning Engineer"
+    failed = scorer.score(_job(title=title, facts=unknown), _user()).failed_gate
+    assert failed is not None
+    assert (failed.gate, failed.evidence) == ("seniority", "lead_plus")
+    # A range counts at its lower end; the extraction's own answer comes first.
+    ranged = scorer.score(_job(title="Junior / Senior ML Engineer", facts=unknown), _user())
+    assert ranged.passed
+    stated = scorer.score(_job(title="Senior ML Engineer", facts=_facts()), _user())
+    assert stated.passed
+    # The title's level also counts toward the experience fit.
+    mid = scorer.score(_job(title="ML Engineer II", facts=unknown), _user())
+    experience = next(c for c in mid.components if c.name == "experience")
+    assert experience.detail["seniority_mismatch"] == "mid"
+
+
 def test_remote_job_open_to_bangladesh_suits_either_choice(scorer: Scorer) -> None:
     remote_bd = _job(facts=_facts(work_mode="remote"), location_reason="bangladesh")
     assert scorer.score(remote_bd, _user(locations=frozenset({"remote"}))).passed
@@ -491,3 +508,10 @@ def test_a_model_that_read_the_posting_overrides_a_title_class() -> None:
     taxonomy: list[Row] = [{"domain_slug": "networking", "method": "exact", "is_primary": 1}]
     assert job_domains(taxonomy, facts, "groq")[0] == "networking"
     assert job_domains([], facts, None)[0] == "data-science-analytics"
+    # A model that found no computing work drops the title class altogether.
+    not_cse = _facts(is_cse_role=False, primary_domain=None, secondary_domains=[])
+    assert job_domains(title_class, not_cse, "groq") == (None, [])
+    assert job_domains(taxonomy, not_cse, "groq")[0] == "networking"
+    # A computing role the model gave no domain keeps the title class.
+    no_domain = _facts(primary_domain=None, secondary_domains=[])
+    assert job_domains(title_class, no_domain, "groq")[0] == "networking"

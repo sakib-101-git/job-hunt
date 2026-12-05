@@ -55,6 +55,14 @@ def test_normalize(normalizer: TitleNormalizer, raw: str, text: str, seniority: 
     assert result.seniority == seniority
 
 
+def test_range_titles_keep_both_ends(normalizer: TitleNormalizer) -> None:
+    both = normalizer.normalize("Junior / Senior Developer")
+    assert (both.seniority, both.lowest_seniority) == ("senior", "junior")
+    one = normalizer.normalize("Principal Program Manager")
+    assert (one.seniority, one.lowest_seniority) == ("lead_plus", "lead_plus")
+    assert normalizer.normalize("Software Engineer").lowest_seniority is None
+
+
 def test_key_ignores_word_order(normalizer: TitleNormalizer) -> None:
     assert normalizer.normalize("Executive - IT").key == normalizer.normalize("IT Executive").key
 
