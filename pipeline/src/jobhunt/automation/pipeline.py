@@ -24,7 +24,7 @@ from jobhunt.jobs.gating import GateItem, JobGates, apply_gates
 from jobhunt.jobs.maintenance import daily_maintenance
 from jobhunt.jobs.store import store_jobs
 from jobhunt.normalize.jobs import JobNormalizer
-from jobhunt.notify.outbox import first_time_users, queue_matches
+from jobhunt.notify.outbox import backfill_left, queue_matches
 from jobhunt.notify.sender import SendPlan, send_pending
 from jobhunt.notify.telegram import BlockedError, TelegramClient, TelegramError
 from jobhunt.score.matching import match
@@ -176,10 +176,10 @@ class Pipeline:
 
     async def match(self, user_ids: Sequence[int] | None = None) -> StageReport:
         now = self._clock()
-        first_time = await first_time_users(self.db, user_ids)
-        new, counts = await match(self.db, self.config, now, user_ids=user_ids)
         top_n = self.config.app.notifications.backfill_top_n
-        counts.update(await queue_matches(self.db, new, first_time, top_n, now))
+        left = await backfill_left(self.db, top_n, user_ids)
+        new, counts = await match(self.db, self.config, now, user_ids=user_ids)
+        counts.update(await queue_matches(self.db, new, left, now))
         return StageReport("match", counts)
 
     async def notify(self, plan: SendPlan = SendPlan()) -> StageReport:  # noqa: B008 (frozen)

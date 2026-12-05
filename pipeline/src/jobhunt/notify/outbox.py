@@ -6,14 +6,18 @@ boards, or matched again by an overlapping run, is queued once. Seeded jobs
 (a source's first run) and users who paused, blocked the bot or deleted their
 data get no rows.
 
-A user's first matches are their backfill (brief §6.10): only the best
-`backfill_top_n` of them are queued, seeded jobs included, whether the user's
-backfill job or a scheduled run scores them first. The rest stay stored as
-matches and are never queued, so a new user is not flooded.
+A user's backfill (brief §6.10) lasts until `backfill_top_n` notifications
+have been queued for them. Until then each run queues only their best new
+matches, up to what is left of that number, seeded jobs included, whether the
+user's backfill job or a scheduled run scores them. The rest stay stored as
+matches and are never queued, so a new user is not flooded. Matches below the
+user's minimum score are never queued and so never end the backfill: a first
+run that finds only weak matches, or the facts of a source's first (seeded)
+jobs arriving over several runs, still reaches the user.
 """
 
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 
 from jobhunt.db import Database, Statement, timestamp
@@ -35,25 +39,29 @@ RETURNING id
 """
 
 
-async def first_time_users(db: Database, user_ids: Collection[int] | None = None) -> set[int]:
-    """Users with prefs and no stored match yet: their next matches are a backfill."""
+async def backfill_left(
+    db: Database, top_n: int, user_ids: Collection[int] | None = None
+) -> dict[int, int]:
+    """Users still in their backfill: {user id: notifications left to queue}."""
     rows = await db.query(
-        "SELECT p.user_id FROM user_prefs p"
-        " WHERE NOT EXISTS (SELECT 1 FROM matches m WHERE m.user_id = p.user_id)"
+        "SELECT p.user_id,"
+        " (SELECT COUNT(*) FROM notifications n WHERE n.user_id = p.user_id) AS queued"
+        " FROM user_prefs p"
     )
-    found = {int(str(row["user_id"])) for row in rows}
-    return found if user_ids is None else found & set(user_ids)
+    left = {int(str(row["user_id"])): top_n - int(str(row["queued"])) for row in rows}
+    wanted = set(left) if user_ids is None else set(user_ids)
+    return {user: n for user, n in left.items() if n > 0 and user in wanted}
 
 
 def split_backfill(
-    matches: Sequence[NewMatch], first_time: Collection[int], top_n: int
+    matches: Sequence[NewMatch], left: Mapping[int, int]
 ) -> tuple[list[NewMatch], list[NewMatch]]:
-    """(regular matches, the best `top_n` per first-time user)."""
-    regular = [m for m in matches if m.user_id not in first_time]
+    """(regular matches, the best `left[user]` of each backfill user's)."""
+    regular = [m for m in matches if m.user_id not in left]
     backfill: list[NewMatch] = []
-    for user_id in sorted(set(first_time)):
+    for user_id in sorted(left):
         mine = [m for m in matches if m.user_id == user_id]
-        backfill += sorted(mine, key=lambda m: (-m.score, m.match_id))[:top_n]
+        backfill += sorted(mine, key=lambda m: (-m.score, m.match_id))[: left[user_id]]
     return regular, backfill
 
 
@@ -71,18 +79,17 @@ async def enqueue(
 async def queue_matches(
     db: Database,
     matches: Sequence[NewMatch],
-    first_time: Collection[int],
-    top_n: int,
+    left: Mapping[int, int],
     now: datetime,
 ) -> Counter[str]:
-    """Queue new matches: the regular ones, then each first-time user's best."""
-    regular, backfill = split_backfill(matches, first_time, top_n)
+    """Queue new matches: the regular ones, then each backfill user's best."""
+    regular, backfill = split_backfill(matches, left)
     counts = await enqueue(db, regular, now)
     backfilled = await enqueue(db, backfill, now, include_seeded=True)
     counts.update(backfilled)
     if backfilled["queued"]:
         counts["queued (backfill)"] = backfilled["queued"]
-    left = len(matches) - len(regular) - len(backfill)
-    if left:
-        counts["not queued: beyond backfill"] += left
+    beyond = len(matches) - len(regular) - len(backfill)
+    if beyond:
+        counts["not queued: beyond backfill"] += beyond
     return counts
