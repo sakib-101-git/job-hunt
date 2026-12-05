@@ -553,7 +553,8 @@ exactly one run wins a row. A lease that runs out (the run died) frees the row.
 Whichever run scores a new user first (the backfill job or a scheduled run),
 only their best `backfill_top_n` matches are queued, seeded jobs included; the
 rest are stored and never queued. Without this, a scheduled run that beat the
-backfill job would queue every current match.
+backfill job would queue every current match. (Changed 2026-12-05: the
+backfill now lasts until that many notifications are queued; see below.)
 
 ### 2026-10-18: Payloads never reach the public logs
 
@@ -803,3 +804,29 @@ Estimate after the fixes, 1,000 users and ~400 new listings a day: about
 indexes) and under 1 million read. With 100 users it is about 15,000 written.
 The write limit is the one to watch past ~1,000 active users; `/admin` and the
 Cloudflare dashboard show D1 usage.
+
+### 2026-12-05: The backfill lasts until it has been sent
+
+A user counted as new only while they had no stored match. The owner's first
+run stored five matches below their minimum score, so nothing was queued, the
+backfill was over, and the seeded jobs whose facts arrived on later runs were
+never sent. A user's backfill now lasts until `backfill_top_n` notifications
+have been queued for them; each run queues their best new matches up to what
+is left of it. Matches below the minimum score are never queued and so never
+use it up.
+
+### 2026-12-05: The title's seniority when the posting gives none
+
+The seniority gate read only the extraction's level, so "unknown" let
+"Principal Program Manager" through to a student. When the extraction says
+"unknown", the title's level (title_rules.yaml) counts, for the gate and the
+experience fit. A range title ("Junior / Senior Developer") counts at its
+lower end, so it can still reach junior users.
+
+### 2026-12-05: Extraction overrides a title class, not the taxonomy
+
+A domain from the LLM title classifier is a guess from the title alone; it
+had "Hebrew Translator & Copy Editor" as language-specialists. When the
+extraction read the posting and says `is_cse_role: false`, the CSE gate fails
+the job and matching drops the title class's domain. A taxonomy match is the
+owner's own list and still decides ("UI/UX Designer" is tech-product-ux there).

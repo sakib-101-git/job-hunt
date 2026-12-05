@@ -17,7 +17,7 @@ from jobhunt.config import Config
 from jobhunt.db import SqliteBackend, apply_migrations, get_kv
 from jobhunt.extract.llm import LlmClient
 from jobhunt.jobs.maintenance import daily_maintenance
-from jobhunt.notify.outbox import first_time_users, split_backfill
+from jobhunt.notify.outbox import backfill_left, split_backfill
 from jobhunt.notify.telegram import TelegramClient
 from jobhunt.score.matching import NewMatch
 from jobhunt.sources.http import Fetcher
@@ -73,24 +73,52 @@ def _m(match_id: int, user_id: int, score: str) -> NewMatch:
     return NewMatch(match_id, user_id, match_id, Decimal(score))
 
 
-def test_split_backfill_keeps_the_best_per_new_user() -> None:
+def test_split_backfill_keeps_the_best_per_backfill_user() -> None:
     matches = [_m(1, 1, "6.0"), _m(2, 1, "9.0"), _m(3, 1, "7.5"), _m(4, 2, "8.0")]
-    regular, backfill = split_backfill(matches, {1}, 2)
+    regular, backfill = split_backfill(matches, {1: 2})
     assert regular == [_m(4, 2, "8.0")]
     assert [m.match_id for m in backfill] == [2, 3]
 
 
-async def test_first_time_users(db: SqliteBackend, config: Config) -> None:
+async def test_backfill_left_counts_queued_notifications(db: SqliteBackend, config: Config) -> None:
+    top_n = config.app.notifications.backfill_top_n
     await add_job(db, 1)
     await add_user(db, 1)
     await add_user(db, 2)
-    assert await first_time_users(db) == {1, 2}
-    assert await first_time_users(db, [2, 3]) == {2}
+    assert await backfill_left(db, top_n) == {1: top_n, 2: top_n}
+    assert await backfill_left(db, top_n, [2, 3]) == {2: top_n}
+    # A stored match is not a notification: it does not use up the backfill.
     await db.execute(
-        "INSERT INTO matches (user_id, job_id, score, breakdown_json, explanation_json,"
-        " gate_results_json, scorer_version) VALUES (1, 1, 7, '{}', '{}', '{}', 'v')"
+        "INSERT INTO matches (id, user_id, job_id, score, breakdown_json, explanation_json,"
+        " gate_results_json, scorer_version) VALUES (1, 1, 1, 7, '{}', '{}', '{}', 'v')"
     )
-    assert await first_time_users(db) == {2}
+    assert await backfill_left(db, top_n) == {1: top_n, 2: top_n}
+    await db.execute(
+        "INSERT INTO notifications (match_id, user_id, job_id, fingerprint) VALUES (1, 1, 1, 'f')"
+    )
+    assert await backfill_left(db, top_n) == {1: top_n - 1, 2: top_n}
+    assert await backfill_left(db, 1) == {2: 1}
+
+
+async def test_weak_first_matches_do_not_end_the_backfill(
+    db: SqliteBackend, config: Config
+) -> None:
+    await add_job(db, 1)
+    await add_user(db, 1, min_score=9.9)
+    pipeline = _pipeline(db, config, FakeTelegram())
+    report = await pipeline.match()
+    assert report.counts["not queued"] == 1  # stored, below the user's minimum
+    # The user lowers the bar; a seeded job whose facts arrive later is still
+    # part of their backfill, and so is the next one.
+    await db.execute("UPDATE user_prefs SET min_score = 6 WHERE user_id = 1")
+    await add_job(db, 2, seeded=True)
+    assert (await pipeline.match()).counts["queued (backfill)"] == 1
+    await add_job(db, 3, seeded=True)
+    assert (await pipeline.match()).counts["queued (backfill)"] == 1
+    assert {int(str(r["job_id"])) for r in await db.query("SELECT job_id FROM notifications")} == {
+        2,
+        3,
+    }
 
 
 async def test_new_user_gets_top_n_including_seeded_jobs(db: SqliteBackend, config: Config) -> None:

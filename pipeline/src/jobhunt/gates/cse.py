@@ -2,7 +2,9 @@
 domain (or the extraction says it is a CSE role, with a quote) and its title is
 not on the owner's `non_cse_exclusions` list. A title the taxonomy doesn't know
 goes to extraction only if it carries a tech signal (`cse_gate.tech_signals`);
-"Video Creator" never costs an LLM call.
+"Video Creator" never costs an LLM call. A domain from the LLM title classifier
+is a guess from the title alone: the extraction saying the posting is not a
+computing role ("Hebrew Translator & Copy Editor") fails the job.
 
 Exclusions match as whole words on normalized titles, so "Senior Civil Engineer"
 is excluded by "Civil Engineer". An entry with a "(Non-X)" qualifier, such as
@@ -69,6 +71,12 @@ class CseGate:
                 return GateResult(GATE, "needs_facts", "ambiguous_exclusion", entry)
         if match.primary_domain in self._selectable and not hit:
             if match.method == "llm":
+                # The class was judged from the title alone; a model that read
+                # the posting and found no computing work overrides it.
+                if llm_is_cse is False:
+                    return GateResult(
+                        GATE, "fail", "not_cse_per_extraction", llm_evidence or match.primary_domain
+                    )
                 return GateResult(GATE, "pass", "title_classifier", match.primary_domain)
             return GateResult(
                 GATE, "pass", "taxonomy", f"{match.matched_title} ({match.primary_domain})"

@@ -13,10 +13,10 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
 from jobhunt.config import Config
-from jobhunt.config.models import Track
+from jobhunt.config.models import Seniority, Track
 from jobhunt.gates.base import GateResult, PhraseFinder
 from jobhunt.gates.seniority import seniority_gate
-from jobhunt.normalize.titles import TitleNormalizer
+from jobhunt.normalize.titles import NormalizedTitle, TitleNormalizer
 from jobhunt.score.model import JobView, UserProfile
 
 TWO = Decimal("0.01")
@@ -86,9 +86,9 @@ class Scorer:
             for track in config.tracks.tracks
         }
         self._red_flags = PhraseFinder(config.app.red_flags)
-        # Title keys and red-flag hits depend on the job alone; matching scores
+        # Normalized titles and red-flag hits depend on the job alone; matching scores
         # each job against every user, so they are computed once per job.
-        self._title_keys: dict[str, str] = {}
+        self._normalized: dict[str, NormalizedTitle] = {}
         self._flag_hits: dict[tuple[str, ...], str | None] = {}
 
     def score(self, job: JobView, user: UserProfile) -> ScoreResult:
@@ -101,7 +101,7 @@ class Scorer:
                 self._seniority,
                 user.level,
                 user.years,
-                None if job.facts.seniority == "unknown" else job.facts.seniority,
+                self._job_seniority(job),
                 job.facts.min_years,
             ),
             self._red_flag_gate(job),
@@ -146,17 +146,25 @@ class Scorer:
             return GateResult("red_flags", "fail", "scam_marker", flag)
         return GateResult("red_flags", "pass", "none")
 
-    def _title_key(self, title: str) -> str:
-        key = self._title_keys.get(title)
-        if key is None:
-            key = self._title_keys[title] = self._titles.normalize(title).key
-        return key
+    def _job_seniority(self, job: JobView) -> Seniority | None:
+        """The extraction's seniority; when it found none, the title's
+        ("Principal Program Manager" is lead_plus whatever the posting says).
+        A range title counts at its lower end, so "Junior / Senior" can pass."""
+        if job.facts.seniority != "unknown":
+            return job.facts.seniority
+        return self._title(job.title).lowest_seniority
+
+    def _title(self, title: str) -> NormalizedTitle:
+        normalized = self._normalized.get(title)
+        if normalized is None:
+            normalized = self._normalized[title] = self._titles.normalize(title)
+        return normalized
 
     # --- components -----------------------------------------------------------
 
     def _role(self, job: JobView, user: UserProfile) -> tuple[Component, GateResult]:
         cap = d(self._s.weights.role)
-        title_key = self._title_key(job.title)
+        title_key = self._title(job.title).key
         best: tuple[Decimal, str, str] | None = None
         for track_id in user.tracks:
             track = self._tracks.get(track_id)
@@ -245,9 +253,10 @@ class Scorer:
                 points = next((d(p) for limit, p in steps if gap <= limit), Decimal(0))
                 rule = "experience.gap"
         fitting = cfg.fitting_seniority[user.level]
-        if facts.seniority != "unknown" and facts.seniority not in fitting:
+        level = self._job_seniority(job)
+        if level is not None and level not in fitting:
             points = max(Decimal(0), points - d(cfg.seniority_mismatch_penalty))
-            detail["seniority_mismatch"] = facts.seniority
+            detail["seniority_mismatch"] = level
         return Component("experience", q2(points), cap, rule, detail)
 
     def _education(self, job: JobView) -> Component:

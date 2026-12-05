@@ -40,7 +40,9 @@ Phrase = tuple[str, ...]
 @dataclass(frozen=True)
 class NormalizedTitle:
     tokens: tuple[str, ...]
-    seniority: Seniority | None
+    seniority: Seniority | None  # the highest level the title names
+    # The lowest: a range ("Junior / Senior Developer") names both ends.
+    lowest_seniority: Seniority | None = None
 
     @property
     def text(self) -> str:
@@ -90,8 +92,11 @@ class TitleNormalizer:
         tokens = self._replace_phrases(tokens)
         tokens = [self.fold(token) for token in tokens]
         tokens = [token for token in tokens if token not in self._stopwords] or tokens
-        tokens, seniority = self._strip_seniority(tokens)
-        return NormalizedTitle(tuple(tokens), seniority)
+        tokens, found = self._strip_seniority(tokens)
+        if not found:
+            return NormalizedTitle(tuple(tokens), None)
+        ranked = sorted(found, key=lambda level: SENIORITY_RANK[level])
+        return NormalizedTitle(tuple(tokens), ranked[-1], ranked[0])
 
     def fold(self, token: str) -> str:
         """The canonical form of one already-normalized token ("engineer" -> "developer")."""
@@ -173,7 +178,7 @@ class TitleNormalizer:
                 return self._level_map[int(number)]
         return None
 
-    def _strip_seniority(self, tokens: list[str]) -> tuple[list[str], Seniority | None]:
+    def _strip_seniority(self, tokens: list[str]) -> tuple[list[str], list[Seniority]]:
         found: list[Seniority] = []
         changed = True
         while changed:
@@ -197,6 +202,4 @@ class TitleNormalizer:
                 elif marker := self._level(tokens[-length:]):
                     tokens, changed = tokens[:-length], True
                     found.append(marker)
-        if not found:
-            return tokens, None
-        return tokens, max(found, key=lambda level: SENIORITY_RANK[level])
+        return tokens, found

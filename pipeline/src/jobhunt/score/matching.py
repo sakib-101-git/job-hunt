@@ -103,12 +103,15 @@ def job_domains(
     taxonomy match decides the primary domain. A title class (method "llm") was
     judged from the title alone, so a model that read the whole posting
     overrides it ("Associate Manager, Branch Governance, Distribution Network"
-    is not networking). The model's own secondary domains stay in the facts
-    and are not used for matching: they are guesses."""
+    is not networking), also when it found the job is not a computing role at
+    all and so names no domain. The model's own secondary domains stay in the
+    facts and are not used for matching: they are guesses."""
     primary_row = next((d for d in domain_rows if d["is_primary"]), None)
     primary = str(primary_row["domain_slug"]) if primary_row else None
     secondary = [str(d["domain_slug"]) for d in domain_rows if not d["is_primary"]]
-    by_model = provider not in (None, RULES) and facts.primary_domain is not None
+    by_model = provider not in (None, RULES) and (
+        facts.primary_domain is not None or not facts.is_cse_role
+    )
     if primary_row is not None and primary_row["method"] == "llm" and by_model:
         primary = facts.primary_domain
     primary = primary or facts.primary_domain

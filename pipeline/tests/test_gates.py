@@ -14,7 +14,7 @@ from jobhunt.gates.freshness import FreshnessGate
 from jobhunt.gates.location import LocationGate
 from jobhunt.gates.seniority import seniority_gate
 from jobhunt.sources.models import RawListing
-from jobhunt.taxonomy.matcher import TitleMatcher
+from jobhunt.taxonomy.matcher import TitleMatch, TitleMatcher
 
 NOW = datetime(2026, 10, 18, 9, 0, tzinfo=UTC)
 
@@ -223,6 +223,23 @@ def test_cse_gate_with_extraction(cse: CseGate, matcher: TitleMatcher) -> None:
     ubuntu = "Ubuntu Sales Engineer"
     assert cse(ubuntu, matcher.match(ubuntu), llm_is_cse=True, llm_evidence="q").status == "pass"
     assert cse(ubuntu, matcher.match(ubuntu), llm_is_cse=False).status == "fail"
+
+
+def test_extraction_overrides_a_title_class(cse: CseGate, matcher: TitleMatcher) -> None:
+    title = "Hebrew Freelance Translator & Copy Editor"
+    base = matcher.match(title)
+    guessed = TitleMatch(base.normalized, base.seniority, "llm", "language-specialists", (), 1.0)
+    assert (cse(title, guessed).status, cse(title, guessed).reason) == ("pass", "title_classifier")
+    no = cse(title, guessed, llm_is_cse=False, llm_evidence=None)
+    assert (no.status, no.reason, no.evidence) == (
+        "fail",
+        "not_cse_per_extraction",
+        "language-specialists",
+    )
+    assert cse(title, guessed, llm_is_cse=True, llm_evidence="q").reason == "title_classifier"
+    # A taxonomy match is the owner's list and stands.
+    engineer = "Software Engineer"
+    assert cse(engineer, matcher.match(engineer), llm_is_cse=False).status == "pass"
 
 
 # --- freshness -----------------------------------------------------------------
