@@ -4,6 +4,11 @@
 `{"sql", "params"}` or `{"batch": [{"sql", "params"}, ...]}`; batches run as one
 transaction. The API allows 1,200 requests per five minutes per user and
 answers 429 with Retry-After when that is exceeded (docs/DECISIONS.md).
+
+D1 also reports transient storage faults ("internal error; reference = ...",
+"Network connection lost", ...) as an ordinary 400 error. Read-only requests
+are retried on those like on a 5xx; writes are not, since D1 may have applied
+them before the fault.
 """
 
 import asyncio
@@ -42,14 +47,15 @@ class D1HttpBackend:
         return (await self.execute(sql, params)).rows
 
     async def execute(self, sql: str, params: Sequence[Param] = ()) -> Result:
-        results = await self._post(self._statement(Statement(sql, params)))
+        statement = Statement(sql, params)
+        results = await self._post(self._statement(statement), _read_only([statement]))
         return results[0]
 
     async def batch(self, statements: Sequence[Statement]) -> list[Result]:
         if not statements:
             return []
         body = {"batch": [self._statement(s) for s in statements]}
-        results = await self._post(body)
+        results = await self._post(body, _read_only(statements))
         if len(results) != len(statements):
             raise DatabaseError(f"D1 returned {len(results)} results for {len(statements)}")
         return results
@@ -75,7 +81,7 @@ class D1HttpBackend:
             )
         return {"sql": statement.sql, "params": [_json_param(p) for p in statement.params]}
 
-    async def _post(self, body: dict[str, Any]) -> list[Result]:
+    async def _post(self, body: dict[str, Any], read_only: bool = False) -> list[Result]:
         attempt = 0
         while True:
             try:
@@ -86,7 +92,8 @@ class D1HttpBackend:
                 await self._sleep(self._backoff(attempt, None))
                 attempt += 1
                 continue
-            if _retryable(response.status_code) and attempt < self._settings.max_retries:
+            retry = _retryable(response.status_code) or (read_only and _transient(response))
+            if retry and attempt < self._settings.max_retries:
                 await self._sleep(self._backoff(attempt, response.headers.get("retry-after")))
                 attempt += 1
                 continue
@@ -111,6 +118,30 @@ def _json_param(value: Param) -> str | int | float | None:
 
 def _retryable(status: int) -> bool:
     return status == httpx.codes.TOO_MANY_REQUESTS or status >= httpx.codes.INTERNAL_SERVER_ERROR
+
+
+# How D1 words faults that a retry usually clears (Cloudflare's D1 docs,
+# "Retry queries"). Matched case-insensitively against the error messages.
+_TRANSIENT_MESSAGES = (
+    "internal error",
+    "network connection lost",
+    "storage operation exceeded timeout",
+    "object to be reset",
+    "please retry",
+)
+
+
+def _read_only(statements: Sequence[Statement]) -> bool:
+    return all(s.sql.lstrip().upper().startswith("SELECT") for s in statements)
+
+
+def _transient(response: httpx.Response) -> bool:
+    try:
+        errors = response.json().get("errors") or []
+    except (ValueError, AttributeError):
+        return False
+    messages = " ".join(str(e.get("message", "")) for e in errors if isinstance(e, dict))
+    return any(text in messages.lower() for text in _TRANSIENT_MESSAGES)
 
 
 def _parse(response: httpx.Response) -> list[Result]:
