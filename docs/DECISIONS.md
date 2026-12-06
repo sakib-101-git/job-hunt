@@ -830,3 +830,50 @@ had "Hebrew Translator & Copy Editor" as language-specialists. When the
 extraction read the posting and says `is_cse_role: false`, the CSE gate fails
 the job and matching drops the title class's domain. A taxonomy match is the
 owner's own list and still decides ("UI/UX Designer" is tech-product-ux there).
+
+## Applications
+
+### 2026-12-06: Applications are assembled from CV quotes, not generated
+
+The owner asked for tailored applications that use only facts from their CV.
+A model writing the letter could add a claim the CV doesn't make, and checking
+free text against a CV is fuzzy. So nothing is generated: an application is
+the approved templates, one approved intro sentence, the job's title and
+company, the CV skills the job lists and the CV facts that fit it best, each
+copied word for word. The applicant file is checked against the CV's own text
+on every load (normalized: case, spacing and quote marks), and anything the CV
+doesn't contain stops the run. Tailoring is the choice of facts (points for
+required and preferred skills and the job's domain) and skills.
+
+### 2026-12-06: Style approval is a hash
+
+The owner approves the style once, after reading a sample. The approval is the
+hash of the templates, the intro and the signature, stored in `kv`; drafting
+and sending both refuse until the current hash is approved, and approving
+needs the hash the sample printed, so a style can't be approved unseen. A
+changed style rewrites unsent drafts and needs approving again.
+
+### 2026-12-06: Email only when the posting names an address to apply to
+
+An address counts when an apply word (apply, CV, resume, send, ...) is within
+`channel.window_chars` of it and it isn't a no-reply, privacy or similar
+address. Everything else is a portal application the owner submits by hand:
+filling in third-party forms automatically is brittle and many boards forbid
+it. The text around the address is stored, so `jobhunt apply show` says why.
+
+### 2026-12-06: Paced sends from the owner's Gmail, dry run by default
+
+Sends go over SMTP with an app password: no Google Cloud project, and the
+messages sit in the owner's Sent folder. One email per run at most, never
+sooner than `min_minutes_between_sends` after the last and at most
+`max_sends_per_day` a local day, so a burst of matches can't look like spam
+and a mistake reaches few employers. Without `--live` the message is written
+as an .eml file and nothing changes in the database.
+
+### 2026-12-06: The Google Sheet through Apps Script, plus an Excel workbook
+
+Writing to a sheet from the API needs a service account and a JWT signing
+library; an Apps Script web app bound to the owner's sheet needs neither, only
+a shared secret. Rows are upserted by id and only the configured columns are
+written, so the owner's own columns (notes, interview dates) survive. The same
+rows go to `output/applications.xlsx` (openpyxl) on every sync, for offline use.

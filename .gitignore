@@ -5,6 +5,9 @@
 .dev.vars
 .dev.vars.*
 profile.yaml
+applicant.yaml
+# The owner's applicant file and CV (jobhunt apply)
+/private/
 *.pem
 .gitignore
 

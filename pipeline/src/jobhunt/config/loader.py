@@ -9,6 +9,7 @@ from pydantic import BaseModel, ValidationError
 
 from jobhunt.config.models import (
     App,
+    Apply,
     Geography,
     Llm,
     Locations,
@@ -40,6 +41,7 @@ class Config:
     geography: Geography
     llm: Llm
     scoring: Scoring
+    apply: Apply
 
 
 def find_repo_root(start: Path) -> Path | None:
@@ -128,4 +130,5 @@ def load_config(config_dir: Path | None = None) -> Config:
         geography=_load(directory / "geography.yaml", Geography),
         llm=llm,
         scoring=_load(directory / "scoring.yaml", Scoring),
+        apply=_load(directory / "apply.yaml", Apply),
     )

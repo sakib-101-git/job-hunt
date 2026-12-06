@@ -22,6 +22,7 @@ describe("migrations", () => {
       "SELECT name, strict FROM pragma_table_list WHERE schema = 'main' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '_cf_%' AND name != 'd1_migrations'",
     ).all<{ name: string; strict: number }>();
     expect(results.map((r) => r.name).sort()).toEqual([
+      "applications",
       "audits",
       "feedback",
       "job_domains",

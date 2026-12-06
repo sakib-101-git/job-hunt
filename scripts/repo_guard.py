@@ -38,6 +38,7 @@ SECRET_PATTERNS = (
     ".dev.vars",
     ".dev.vars.*",
     "profile.yaml",
+    "applicant.yaml",
     "*.pem",
     "*.db",
     "*.sqlite",

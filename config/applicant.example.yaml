@@ -1,0 +1,32 @@
+# The shape of the owner's applicant file for `jobhunt apply`. Copy it to
+# private/applicant.yaml (git-ignored; or set JOBHUNT_APPLICANT_FILE) and fill
+# it in from your CV. Never commit the real one.
+#
+# Every name, contact detail, label, fact and skill is checked against the
+# CV's text when the file loads: copy them exactly, or loading stops and names
+# what the CV doesn't say. The intro is the one sentence you write yourself;
+# it is part of the style you approve.
+
+# Your Telegram user id: applications are drafted for your matches.
+telegram_user_id: 123456
+name: Asha Rahman
+# The address applications are sent from (Gmail, with an app password in
+# APPLY_SMTP_PASSWORD) and that replies go to.
+email: asha.dev@example.net
+phone: +880-1700000000
+links: [https://github.com/asha-dev]
+# Attached to every email; paths are relative to this file.
+cv_pdf: cv.pdf
+# Optional: a text copy of the CV, when text can't be read from the PDF.
+# cv_text: cv.txt
+intro: I am a CSE graduate from Chattogram.
+# Skills as the CV writes them; the ones a job asks for are named in the email.
+skills: [Python, FastAPI, PostgreSQL, Docker]
+# Statements copied from the CV. The ones whose skills and domains (taxonomy
+# slugs in config/taxonomy/job_titles.yaml) fit a job best are quoted.
+facts:
+  - id: shipit
+    label: "Shipit: deploy dashboard"
+    text: FastAPI service with PostgreSQL that tracks deployments for 3 teams.
+    skills: [FastAPI, PostgreSQL]
+    domains: [software-engineering]

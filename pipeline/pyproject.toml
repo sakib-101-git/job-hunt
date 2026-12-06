@@ -5,6 +5,7 @@ description = "JobHunt pipeline: fetch, classify, gate, extract, score and notif
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "httpx[http2]==0.28.1",
+  "openpyxl==3.1.5",
   "pydantic==2.13.5",
   "pypdf==6.19.0",
   "pyyaml==6.0.3",
@@ -21,6 +22,7 @@ dev = [
   "pytest==9.1.1",
   "pytest-cov==7.1.0",
   "ruff==0.17.1",
+  "types-openpyxl==3.1.5.20261204",
   "types-pyyaml==6.0.12.20260906",
 ]
 
