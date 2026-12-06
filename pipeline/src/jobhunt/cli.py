@@ -21,6 +21,9 @@ Commands are added as each pipeline stage lands:
   labels gold; `eval draft` drafts golden jobs from a collected database.
 - `audit` has the auditor model re-score a sample of last week's matches.
 - `bench` times the scorer on synthetic users and jobs.
+- `apply` is the owner's application pipeline: draft applications from CV
+  facts, send them by email (paced) or prepare them for a portal, and track
+  them (jobhunt/apply/commands.py lists its commands).
 """
 
 import argparse
@@ -37,6 +40,7 @@ from typing import Any
 import httpx
 
 from jobhunt import __version__, shared
+from jobhunt.apply import commands as apply_commands
 from jobhunt.automation.events import EventError, handle_event, read_event
 from jobhunt.automation.pipeline import Pipeline, RunSummary, StageReport
 from jobhunt.automation.summary import markdown
@@ -306,6 +310,15 @@ def _bench(users: int, jobs: int) -> int:
     return 0
 
 
+async def _apply(args: argparse.Namespace) -> int:
+    try:
+        async with _pipeline() as pipeline:
+            ctx = apply_commands.context(pipeline.db, pipeline.config, _write)
+            return await apply_commands.dispatch(args, ctx)
+    except (ConfigError, DatabaseError, *apply_commands.ERRORS) as exc:
+        return _fail(str(exc))
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="jobhunt")
     parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
@@ -356,6 +369,7 @@ def build_parser() -> argparse.ArgumentParser:
     bench_cmd = commands.add_parser("bench", help="time the scorer on synthetic users and jobs")
     bench_cmd.add_argument("--users", type=int, default=1000)
     bench_cmd.add_argument("--jobs", type=int, default=300)
+    apply_commands.add_parser(commands)
     return parser
 
 
@@ -396,6 +410,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         return _audit()
     if args.command == "bench":
         return _bench(args.users, args.jobs)
+    if args.command == "apply":
+        return asyncio.run(_apply(args))
     raise AssertionError(f"unhandled command {args.command!r}")  # argparse rejects unknown ones
 
 

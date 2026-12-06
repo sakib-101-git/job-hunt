@@ -403,6 +403,62 @@ message: agreement, mean difference, the worst disagreements, the score
 histogram with inflation/narrow-band warnings, and 👍/👎 by track. Feedback
 never changes weights by itself.
 
+## Applications (owner only)
+
+`jobhunt apply` drafts applications for the owner's own matches, emails the
+ones whose posting names an address to send a CV to, prepares the rest for
+the owner to submit on the job's page, and logs every one in a Google Sheet
+and an Excel workbook. Settings are in `config/apply.yaml`.
+
+**Setup, once:**
+
+1. Copy `config/applicant.example.yaml` to `private/applicant.yaml` (the
+   `private/` folder is git-ignored) and put the CV PDF next to it. Fill it in
+   from the CV: name, contact details, links, skills and facts must be copied
+   exactly, because loading checks each one against the CV's text and stops
+   on anything the CV doesn't say. `telegram_user_id` is the owner's id.
+2. Gmail: turn on 2-step verification for the sending address, create an app
+   password, and set `APPLY_SMTP_PASSWORD`.
+3. Google Sheet (optional): create a sheet, paste `scripts/apply_tracker.gs`
+   into Extensions → Apps Script, set the script property `TRACKER_SECRET`,
+   deploy it as a web app (execute as me, access: anyone), and set
+   `APPLY_TRACKER_URL` and `APPLY_TRACKER_SECRET`.
+4. Approve the style: `uv run jobhunt apply style` prints a sample application
+   for the best current match and the style's hash; read it, then
+   `uv run jobhunt apply approve-style --hash <hash>`. Nothing is drafted or
+   sent before this. Changing the templates, the intro or the signature
+   changes the hash and needs a new approval; unsent drafts are then rewritten
+   in the new style by the next `draft`.
+
+**Every day:**
+
+- `uv run jobhunt apply run` drafts new applications, writes the next due email
+  to `output/apply-outbox/` instead of sending it, and updates
+  `output/applications.xlsx`. Add `--live` to really send and to update the
+  Google Sheet. A cron or systemd timer every 20–30 minutes is enough: each run
+  sends one email at most, never sooner than `min_minutes_between_sends` after
+  the last, and no more than `max_sends_per_day` a day.
+- `uv run jobhunt apply portal` writes each portal application (link, cover
+  letter, CV path) to `output/portal/`. After submitting one,
+  `uv run jobhunt apply mark <id> submitted`; to drop one,
+  `uv run jobhunt apply mark <id> skipped`.
+- `list [--status S]` and `show <id>` show what was drafted and why an address
+  was chosen (the posting text around it).
+
+The commands use the same database as the pipeline: the D1 variables (or
+`JOBHUNT_SQLITE_PATH`) must be set.
+
+**What an application says:** the subject and body templates in
+`config/apply.yaml`, the owner's intro and signature, the job's title and
+company, the CV skills the job lists, and the CV facts whose skills and domains
+fit the job best, copied word for word. No model writes any of it.
+
+**Which jobs:** the owner's matches scoring at least `selection.min_score`
+whose job is still open, not hidden or marked applied in the bot, and not
+already applied to (one application per job fingerprint, so one per job across
+boards). An address gets one application per `address_cooldown_days`; a send
+that fails is retried up to `max_attempts`, and `last_error` says why.
+
 ## Database migrations
 
 Migrations live in `migrations/` and are shared: wrangler applies them to D1 and

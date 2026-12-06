@@ -4,6 +4,7 @@ in a YAML file fails loudly instead of being ignored."""
 import re
 from collections import Counter
 from collections.abc import Iterable
+from string import Formatter
 from typing import Annotated, Literal, Self
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -897,3 +898,89 @@ class Scoring(Strict):
         if mins != sorted(mins, reverse=True) or mins[-1] != 0:
             raise ValueError("labels must go from the highest min down to 0")
         return self
+
+
+# --- apply.yaml ----------------------------------------------------------------
+
+
+class ApplySelection(Strict):
+    min_score: Points
+    max_drafts_per_run: int = Field(ge=1)
+
+
+class ApplyChannel(Strict):
+    apply_words: list[NonEmpty] = Field(min_length=1)
+    window_chars: int = Field(ge=1)
+    exclude_words: list[NonEmpty] = []
+    ignored_local_parts: list[NonEmpty] = []
+    ignored_domains: list[NonEmpty] = []
+
+
+class ApplyDraft(Strict):
+    max_facts: int = Field(ge=1)
+    max_skills: int = Field(ge=0)
+    required_skill_points: int = Field(ge=0)
+    preferred_skill_points: int = Field(ge=0)
+    domain_points: int = Field(ge=0)
+    subject: NonEmpty
+    greeting_company: NonEmpty
+    greeting_generic: NonEmpty
+    at_company: str
+    skills_sentence: NonEmpty
+    fact_line: NonEmpty
+    body: NonEmpty
+
+    @model_validator(mode="after")
+    def _known_placeholders(self) -> Self:
+        message = {"title", "company", "name", "greeting", "at_company", "intro",
+                   "skills_sentence", "facts", "signature"}  # fmt: skip
+        allowed = {
+            "subject": message, "body": message, "greeting_company": {"company"},
+            "greeting_generic": set(), "at_company": {"company"}, "skills_sentence": {"skills"},
+            "fact_line": {"label", "text"},
+        }  # fmt: skip
+        for name, names in allowed.items():
+            try:
+                used = {f for _, f, _, _ in Formatter().parse(getattr(self, name)) if f is not None}
+            except ValueError as exc:
+                raise ValueError(f"draft.{name}: {exc}") from exc
+            if unknown := sorted(used - names):
+                raise ValueError(f"draft.{name}: unknown placeholders {unknown}")
+        return self
+
+
+class ApplySending(Strict):
+    smtp_host: NonEmpty
+    smtp_port: int = Field(ge=1, le=65535)
+    smtp_timeout_seconds: float = Field(gt=0)
+    min_minutes_between_sends: float = Field(ge=0)
+    max_sends_per_day: int = Field(ge=1)
+    address_cooldown_days: int = Field(ge=0)
+    max_attempts: int = Field(ge=1)
+
+
+TrackerColumn = Literal[
+    "id", "created_at", "updated_at", "status", "channel", "score", "title", "company",
+    "location", "source", "apply_to", "apply_url", "subject", "sent_at", "last_error",
+]  # fmt: skip
+
+
+class ApplyTracker(Strict):
+    request_timeout_seconds: float = Field(gt=0)
+    columns: list[TrackerColumn] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _id_first(self) -> Self:
+        _require_unique("tracker columns", self.columns)
+        if self.columns[0] != "id":
+            raise ValueError("tracker columns must start with id (rows are found by it)")
+        return self
+
+
+class Apply(Strict):
+    version: Literal[1]
+    selection: ApplySelection
+    channel: ApplyChannel
+    draft: ApplyDraft
+    sending: ApplySending
+    tracker: ApplyTracker

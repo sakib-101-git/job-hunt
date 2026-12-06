@@ -84,6 +84,7 @@ D1 and by `jobhunt.db.apply_migrations` to local SQLite).
 | `source_state`, `runs`, `llm_usage`, `kv` | source scheduling and health, run history, LLM quota, heartbeat and once-a-day markers |
 | `audits` | the auditor's re-scores |
 | `rate_limits` | the bot's per-user update window |
+| `applications` | the owner's applications (`jobhunt apply`): channel, address or link, the drafted text, the CV facts used, approved style hash, send status and attempts, tracker sync time |
 
 Deleting a user cascades to everything that is theirs.
 

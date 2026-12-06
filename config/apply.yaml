@@ -1,0 +1,78 @@
+# The owner's application pipeline (`jobhunt apply`): drafts applications for
+# the owner's best matches from facts in their CV, emails the ones that name an
+# address, prepares the rest for a portal, and logs every one in a tracker.
+# The owner's own details live in a private file (JOBHUNT_APPLICANT_FILE,
+# default private/applicant.yaml); config/applicant.example.yaml shows the shape.
+version: 1
+
+selection:
+  # Only matches at or above this score get an application.
+  min_score: 7.0
+  # Applications drafted per run at most (the best scores first).
+  max_drafts_per_run: 10
+
+channel:
+  # A posting applies by email when it names an address with one of these words
+  # within window_chars of it; otherwise it applies on the job's page.
+  apply_words: [apply, application, applications, cv, cvs, resume, resumes, "résumé", send, submit, email, e-mail, mail]
+  window_chars: 160
+  # ...unless one of these comes just before it: such addresses are for
+  # questions or accessibility requests, not applications.
+  exclude_words: [accommodation, accommodations, disability, disabilities, question, questions, inquiries, enquiries, privacy]
+  # Addresses that are never the way to apply.
+  ignored_local_parts: [noreply, no-reply, donotreply, do-not-reply, privacy, abuse, security, unsubscribe, legal, gdpr, dpo, press, media, billing, accessibility]
+  ignored_domains: [example.com, example.org, sentry.io, wixpress.com, sentry-next.wixpress.com]
+
+draft:
+  # Facts from the CV quoted in each application, the best fits for the job first.
+  max_facts: 3
+  # Skills named in the skills sentence at most.
+  max_skills: 6
+  # Fact choice: points per CV fact skill the job requires or prefers, and for a
+  # fact tagged with the job's primary domain.
+  required_skill_points: 2
+  preferred_skill_points: 1
+  domain_points: 2
+  # The style the owner approves (`jobhunt apply style`, then `approve-style`).
+  # Changing any of it, or the applicant's intro or signature, needs a new approval.
+  # Placeholders: {title} {company} {name} {greeting} {at_company} {intro}
+  # {skills_sentence} {facts} {signature}.
+  subject: "Application for {title}{at_company} | {name}"
+  greeting_company: "Dear {company} hiring team,"
+  greeting_generic: "Dear hiring team,"
+  at_company: " at {company}"
+  skills_sentence: "The technical skills section of my CV includes {skills}, which this role asks for."
+  fact_line: "- {label}: {text}"
+  body: |
+    {greeting}
+
+    I would like to apply for the {title} position{at_company}. {intro}
+
+    {skills_sentence}
+
+    Relevant work from my CV:
+    {facts}
+
+    My CV is attached. I would be glad to discuss how I can contribute to your team.
+
+    Best regards,
+    {signature}
+
+sending:
+  smtp_host: smtp.gmail.com
+  smtp_port: 587
+  smtp_timeout_seconds: 30
+  # Pacing: at least this long between two sends and at most this many a local
+  # day (app.yaml timezone). A run sends one email at most when the gap is set,
+  # so the schedule that runs `jobhunt apply send` sets the pace.
+  min_minutes_between_sends: 20
+  max_sends_per_day: 8
+  # One address gets at most one application in this many days.
+  address_cooldown_days: 30
+  # A failed send is retried by later runs up to this many attempts in total.
+  max_attempts: 3
+
+tracker:
+  request_timeout_seconds: 30
+  # Columns of the Google Sheet and the Excel workbook, in order.
+  columns: [id, created_at, updated_at, status, channel, score, title, company, location, source, apply_to, apply_url, subject, sent_at, last_error]

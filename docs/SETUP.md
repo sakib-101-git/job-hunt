@@ -247,6 +247,9 @@ One-time steps that only the owner can do, in order:
       day and forbid using its jobs to collect signups; it is off).
 - [ ] Turn silver labels gold: `uv run jobhunt eval label` and
       `uv run jobhunt eval label --pairs` (stop and resume any time).
+- [ ] Optional: the application pipeline (`jobhunt apply`): applicant file,
+      Gmail app password, Google Sheet and style approval, in
+      [RUNBOOK.md](RUNBOOK.md#applications-owner-only).
 - [ ] After 2026-10-28: move to Node 26 LTS (`.nvmrc`, `engines`, `@types/node`).
 
 ### Inviting friends

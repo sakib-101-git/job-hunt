@@ -18,6 +18,12 @@ What the JobHunt bot stores, why, and who else sees it.
 
 Nothing else: no phone numbers, no message history.
 
+**The owner's applications** (`jobhunt apply`, used only by the person who runs
+this deployment) are the one exception: the `applications` table holds the
+owner's drafted applications (text built from their own CV) and where they
+were sent. The owner's CV and contact details stay in a git-ignored file on
+their own machine, and the tracker rows go to the owner's own Google Sheet.
+
 ## Who else processes data
 
 - **Job postings** (public) are read by Google Gemini and Groq to extract their
