@@ -456,6 +456,17 @@ async def test_workbook_upserts_and_keeps_owner_columns(tmp_path: Path) -> None:
     assert sheet.freeze_panes == "B2"
 
 
+async def test_workbook_fills_a_formatted_template_from_the_top(tmp_path: Path) -> None:
+    book = WorkbookTracker(tmp_path / "template.xlsx")
+    await book.upsert(COLUMNS, [])
+    wb = load_workbook(book.path)
+    for r in range(2, 500):
+        wb["Applications"].cell(row=r, column=6).number_format = "yyyy-mm-dd"
+    wb.save(book.path)
+    await book.upsert(COLUMNS, [[1, "sent", "A", None]])
+    assert load_workbook(book.path)["Applications"].cell(row=2, column=1).value == 1
+
+
 def _sheet(handler: Any) -> SheetTracker:
     client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
     return SheetTracker("https://script.test/exec", "s3cret", _settings(), client)

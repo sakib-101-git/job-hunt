@@ -149,17 +149,20 @@ class WorkbookTracker:
             if sheet.cell(row=r, column=1).value is not None
         }
         url_column = columns.index("apply_url") + 1 if "apply_url" in columns else None
+        # The row after the last id: max_row also counts rows that only carry
+        # formatting or validation, which an owner's template may have.
+        next_row = max(found.values(), default=1) + 1
         for values in rows:
             r = found.get(str(values[0]))
             if r is None:
-                r = sheet.max_row + 1
+                r = next_row
+                next_row += 1
                 found[str(values[0])] = r
             for index, value in enumerate(values, start=1):
                 cell = sheet.cell(row=r, column=index, value=value)
                 if index == url_column and isinstance(value, str) and value:
                     cell.hyperlink = value
                     cell.style = "Hyperlink"
-        sheet.auto_filter.ref = sheet.dimensions
         self.path.parent.mkdir(parents=True, exist_ok=True)
         partial = self.path.with_name(f".{self.path.name}.partial")
         book.save(partial)
