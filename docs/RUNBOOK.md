@@ -403,6 +403,14 @@ message: agreement, mean difference, the worst disagreements, the score
 histogram with inflation/narrow-band warnings, and 👍/👎 by track. Feedback
 never changes weights by itself.
 
+The auditor has one model, so the run waits up to `audit.max_wait_seconds`
+(75) for its per-minute token room instead of stopping when the first minute
+is used up; Groq's free 8,000 tokens a minute fit about three audits, so 40
+take about a quarter of an hour. A refused or invalid answer skips that match;
+`audit.max_failures_in_a_row` (3) in a row end the run. The report counts only
+this run's audits, so a run that starts earlier than last week's does not
+count last week's again.
+
 ## Database migrations
 
 Migrations live in `migrations/` and are shared: wrangler applies them to D1 and

@@ -1,3 +1,4 @@
+import dataclasses
 import json
 from collections.abc import AsyncIterator, Iterator
 from datetime import UTC, datetime, timedelta
@@ -7,7 +8,7 @@ from typing import Any
 
 import httpx
 import pytest
-from test_extract import FakeLlm, completion
+from test_extract import Clock, FakeLlm, completion
 from test_notify import add_job, add_user
 
 from jobhunt.config import Config
@@ -475,6 +476,96 @@ async def test_audit_flow(db: SqliteBackend, config: Config) -> None:
     text = report_markdown(report, entry.model)
     assert "## Weekly audit" in text
     assert "Feedback by track" in text
+
+
+def _audit_config(config: Config, **update: Any) -> Config:
+    audit = config.llm.audit.model_copy(update=update)
+    return dataclasses.replace(config, llm=config.llm.model_copy(update={"audit": audit}))
+
+
+async def _audit_rows(db: SqliteBackend, config: Config, count: int) -> list[Any]:
+    from test_notify import NOW
+
+    await add_user(db, 1)
+    for job_id in range(1, count + 1):
+        await add_job(db, job_id)
+        await _match(db, job_id, job_id, 9.0)
+    await db.execute(
+        "UPDATE jobs SET jd_text = 'Machine learning engineer. python. 0-1 years of experience.'"
+    )
+    return list(await candidates(db, config, config.llm.audit.model, NOW))
+
+
+async def test_audit_waits_for_per_minute_room(db: SqliteBackend, config: Config) -> None:
+    """Each answer below uses most of the auditor's per-minute tokens, so the
+    next audit has to wait for the minute to pass. It used to give up after
+    the request wait (30 s) and end the whole run at about three audits."""
+    from test_notify import NOW
+
+    config = _audit_config(config, max_wait_seconds=75)
+    rows = await _audit_rows(db, config, 3)
+    entry = auditor_entry(config, {})
+    assert entry.tpm is not None
+    big = (entry.tpm - 1000, 500)
+    llm = FakeLlm(*(completion(audit_answer(), big) for _ in rows))
+    client = LlmClient(config.llm, {"GROQ_API_KEY": "k"}, httpx.AsyncClient(
+        transport=httpx.MockTransport(llm)))  # fmt: skip
+    clock = Clock()
+    auditor = Auditor(db, config, client, {}, clock, clock.sleep)
+    results = await auditor.audit(rows, NOW)
+    assert len(results) == 3
+    assert clock.sleeps
+    assert max(clock.sleeps) > config.llm.request.max_wait_seconds
+
+
+async def test_audit_skips_a_bad_answer(db: SqliteBackend, config: Config) -> None:
+    """One invalid answer skips that match; the run goes on to the next."""
+    from test_notify import NOW
+
+    rows = await _audit_rows(db, config, 3)
+    bad = httpx.Response(400, json={"error": {"code": "json_validate_failed"}})
+    llm = FakeLlm(bad, completion(audit_answer()), completion(audit_answer()))
+    client = LlmClient(config.llm, {"GROQ_API_KEY": "k"}, httpx.AsyncClient(
+        transport=httpx.MockTransport(llm)))  # fmt: skip
+    clock = Clock()
+    results = await Auditor(db, config, client, {}, clock, clock.sleep).audit(rows, NOW)
+    assert [r.match_id for r in results] == [2, 3]
+
+
+async def test_audit_stops_after_failures_in_a_row(db: SqliteBackend, config: Config) -> None:
+    from test_notify import NOW
+
+    config = _audit_config(config, max_failures_in_a_row=2)
+    rows = await _audit_rows(db, config, 4)
+    bad = httpx.Response(400, json={"error": {"code": "json_validate_failed"}})
+    llm = FakeLlm(bad, bad, completion(audit_answer()), completion(audit_answer()))
+    client = LlmClient(config.llm, {"GROQ_API_KEY": "k"}, httpx.AsyncClient(
+        transport=httpx.MockTransport(llm)))  # fmt: skip
+    clock = Clock()
+    results = await Auditor(db, config, client, {}, clock, clock.sleep).audit(rows, NOW)
+    assert results == []
+    assert len(llm.bodies) == 2
+
+
+async def test_weekly_report_counts_only_this_runs_audits(
+    db: SqliteBackend, config: Config
+) -> None:
+    """Last week's run can fall inside the 7-day window when GitHub starts this
+    week's run earlier; the report must not count its audits again."""
+    from test_notify import NOW
+
+    await _audit_rows(db, config, 2)
+    for match_id, created in ((1, NOW - timedelta(days=6)), (2, NOW + timedelta(minutes=1))):
+        await db.execute(
+            "INSERT INTO audits (match_id, auditor_provider, auditor_model, auditor_score,"
+            " delta, verdict, notes, created_at) VALUES (?, 'groq', 'm', 8, -1, 'justified',"
+            " '', ?)",
+            (match_id, created.strftime("%Y-%m-%dT%H:%M:%SZ")),
+        )
+    assert (await weekly_report(db, config, NOW)).audits == 2
+    report = await weekly_report(db, config, NOW, audits_since=NOW)
+    assert report.audits == 1
+    assert "### Feedback by track\n\n- none" in report_markdown(report, "m")
 
 
 async def test_audit_command(

@@ -91,6 +91,12 @@ audit:
   max_per_run: 40
   # The auditor agrees when its score is within this of the system's.
   agree_within: 1.5
+  # The weekly audit is in no hurry: wait for the auditor model's per-minute
+  # room (Groq's 8,000 tokens a minute fit about three audits) instead of
+  # stopping when the first minute is used up. More than 60 always finds room.
+  max_wait_seconds: 75
+  # A model error skips that match; this many in a row ends the run.
+  max_failures_in_a_row: 3
   # Weekly calibration watch over the same days' matches.
   max_strong_share: 0.25
   min_score_stdev: 0.75

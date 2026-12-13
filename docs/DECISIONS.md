@@ -830,3 +830,15 @@ had "Hebrew Translator & Copy Editor" as language-specialists. When the
 extraction read the posting and says `is_cse_role: false`, the CSE gate fails
 the job and matching drops the title class's domain. A taxonomy match is the
 owner's own list and still decides ("UI/UX Designer" is tech-product-ux there).
+
+### 2026-12-13: The weekly audit waits for per-minute room
+
+Every weekly audit since 2026-10-25 stopped at three or four matches of the 17
+to 40 sampled. The auditor runs on one model with an 8,000 tokens a minute limit,
+about three audits, and the budget gave up after the 30 second request wait
+while the minute's room was still taken; the audit read that as "the daily
+budget is spent". The audit now waits up to 75 seconds, as the live golden-set
+evaluation already did (`--wait 75`), and a failed answer skips one match
+instead of ending the run. Its report counted the previous run's audits too
+whenever GitHub started a run less late than the week before; it now counts
+the audits of its own run.
