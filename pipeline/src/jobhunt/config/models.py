@@ -754,6 +754,8 @@ class AuditSettings(Strict):
     sample_rest: float = Field(ge=0, le=1)
     max_per_run: int = Field(ge=1)
     agree_within: float = Field(ge=0)
+    max_wait_seconds: float = Field(ge=0)
+    max_failures_in_a_row: int = Field(ge=1)
     max_strong_share: float = Field(ge=0, le=1)
     min_score_stdev: float = Field(ge=0)
     worst_shown: int = Field(ge=1)

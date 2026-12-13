@@ -9,11 +9,13 @@ Also the weekly calibration watch (score spread, share of 8+ scores) and the
 location choices, never a name, username or id.
 """
 
+import asyncio
 import hashlib
 import json
 import statistics
+import time
 from collections import Counter, defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -24,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from jobhunt.config import Config
 from jobhunt.config.models import ChainEntry
 from jobhunt.db import Database, Row, timestamp
-from jobhunt.extract.budget import LlmBudget
+from jobhunt.extract.budget import LlmBudget, Sleep
 from jobhunt.extract.extractor import ModelCaller
 from jobhunt.extract.grounding import Grounder
 from jobhunt.extract.llm import LlmClient, Prompt
@@ -137,8 +139,16 @@ def sample(rows: Sequence[Row], config: Config) -> list[Row]:
 
 class Auditor:
     def __init__(
-        self, db: Database, config: Config, client: LlmClient, environ: Mapping[str, str]
+        self,
+        db: Database,
+        config: Config,
+        client: LlmClient,
+        environ: Mapping[str, str],
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Sleep = asyncio.sleep,
     ) -> None:
+        self._clock = clock
+        self._sleep = sleep
         self._db = db
         self._config = config
         self._s = config.llm.audit
@@ -177,12 +187,20 @@ class Auditor:
         return "\n".join(lines)
 
     async def audit(self, rows: Sequence[Row], now: datetime) -> list[AuditResult]:
-        only_auditor = self._config.llm.model_copy(update={"chain": [self._entry]})
-        budget = LlmBudget(only_auditor, self._db, now, self._client.available)
+        request = self._config.llm.request.model_copy(
+            update={"max_wait_seconds": self._s.max_wait_seconds}
+        )
+        only_auditor = self._config.llm.model_copy(
+            update={"chain": [self._entry], "request": request}
+        )
+        budget = LlmBudget(
+            only_auditor, self._db, now, self._client.available, self._clock, self._sleep
+        )
         await budget.load()
         caller = ModelCaller(self._client, budget, self._config.llm.extraction.tokens_per_char)
         w = self._weights
         results = []
+        failures = 0
         for row in rows:
             posting = truncate(str(row["jd_text"]), self._config.app.normalization.jd_max_chars_llm)
             system, user = self._prompt.render(
@@ -207,7 +225,14 @@ class Auditor:
                 self._config.llm.extraction.expected_output_tokens,
             )
             if answer is None:
-                break  # the auditor's budget is spent; the rest wait for next week
+                # A refused or invalid answer skips this match. Several in a row
+                # mean the daily budget is spent or the model is down; the rest
+                # wait for next week.
+                failures += 1
+                if failures >= self._s.max_failures_in_a_row:
+                    break
+                continue
+            failures = 0
             result = self._result(row, answer[0], posting)
             await self._store(result)
             results.append(result)
@@ -272,14 +297,20 @@ class WeeklyReport:
     warnings: list[str] = field(default_factory=list)
 
 
-async def weekly_report(db: Database, config: Config, now: datetime) -> WeeklyReport:
+async def weekly_report(
+    db: Database, config: Config, now: datetime, audits_since: datetime | None = None
+) -> WeeklyReport:
+    """Calibration and feedback cover the last `days`. Audits cover the same
+    days, or only those made from `audits_since` on: the weekly run passes its
+    own start, so a run that GitHub delays less than the last one does not
+    count last week's audits again."""
     s = config.llm.audit
     since = timestamp(now - timedelta(days=s.days))
     audits = await db.query(
         "SELECT a.match_id, a.auditor_model, a.auditor_score, a.delta, a.verdict, a.notes,"
         " m.score, j.title, j.url FROM audits a JOIN matches m ON m.id = a.match_id"
         " JOIN jobs j ON j.id = m.job_id WHERE a.created_at >= ? ORDER BY ABS(a.delta) DESC",
-        (since,),
+        (timestamp(audits_since) if audits_since else since,),
     )
     deltas = [abs(float(str(a["delta"]))) for a in audits]
     verdicts = Counter(str(a["verdict"]) for a in audits)
@@ -359,4 +390,6 @@ def report_markdown(report: WeeklyReport, model: str) -> str:
     lines += ["", "### Feedback by track", ""]
     for track, counts in sorted(report.feedback.items()):
         lines.append(f"- {track}: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items())))
+    if not report.feedback:
+        lines.append("- none")
     return "\n".join(lines) + "\n"

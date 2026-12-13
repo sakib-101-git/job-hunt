@@ -126,7 +126,7 @@ async def audit(config: Config, environ: Mapping[str, str], write: Write) -> int
         rows = sample(await candidates(db, config, auditor.model, now), config)
         results = await auditor.audit(rows, now)
         write(f"audited {len(results)} of {len(rows)} sampled matches")
-        report = await weekly_report(db, config, now)
+        report = await weekly_report(db, config, now, audits_since=now)
     finally:
         await client.aclose()
         await db.aclose()
